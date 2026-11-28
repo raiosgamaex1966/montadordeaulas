@@ -101,3 +101,10 @@ export async function GET(_req: Request, { params }: { params: Promise<{ id: str
   if (!cap) return Response.json({ text: "", segments: [], provider: null });
   return Response.json({ text: cap.text, segments: JSON.parse(cap.segments), provider: cap.provider });
 }
+
+export async function DELETE(_req: Request, { params }: { params: Promise<{ id: string }> }) {
+  const id = Number((await params).id);
+  if (!Number.isInteger(id)) return Response.json({ error: "ID inválido" }, { status: 400 });
+  await db.delete(videoCaptions).where(eq(videoCaptions.videoId, id));
+  return Response.json({ ok: true });
+}

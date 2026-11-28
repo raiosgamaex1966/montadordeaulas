@@ -281,6 +281,22 @@ export function VideoStudio({
                   >
                     {working === `/api/videos/${current.id}/captions` ? "Transcrevendo…" : "🎙️ Transcrever com IA"}
                   </button>
+                  {cap?.text && (
+                    <button
+                      className={btn}
+                      disabled={working !== null}
+                      onClick={async () => {
+                        const d = await call(`/api/videos/${current.id}/captions`, undefined, "DELETE");
+                        if (d) {
+                          setCap({ text: "", segments: [], provider: null });
+                          setManualText("");
+                          setNotice("Transcrição apagada!");
+                        }
+                      }}
+                    >
+                      🗑️ Apagar transcrição
+                    </button>
+                  )}
                   <details className="w-full">
                     <summary className="cursor-pointer text-sm text-slate-400">ou colar legendas manualmente</summary>
                     <textarea
