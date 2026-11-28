@@ -38,7 +38,7 @@ export function aiConfig(): AiConfig | null {
     forced === "gemini" && gemini ? "gemini" : forced === "anthropic" && anthropic ? "anthropic" : anthropic ? "anthropic" : gemini ? "gemini" : null;
   if (!provider) return null;
   const model =
-    process.env.AI_MODEL || (provider === "anthropic" ? "claude-sonnet-5-5" : "gemini-2.5-flash");
+    process.env.AI_MODEL || (provider === "anthropic" ? "claude-sonnet-5-5" : "gemini-3.8-flash");
   return { provider, key: provider === "anthropic" ? anthropic! : gemini!, model };
 }
 

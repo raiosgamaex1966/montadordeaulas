@@ -25,9 +25,9 @@ export function transcribeConfig(): { provider: TranscribeProvider; key: string;
   const openai = process.env.OPENAI_API_KEY;
   const forced = process.env.TRANSCRIBE_PROVIDER;
   if (forced === "openai" && openai) return { provider: "openai", key: openai, model: process.env.TRANSCRIBE_MODEL || "whisper-1" };
-  if (forced === "gemini" && gemini) return { provider: "gemini", key: gemini, model: process.env.TRANSCRIBE_MODEL || "gemini-2.5-flash" };
+  if (forced === "gemini" && gemini) return { provider: "gemini", key: gemini, model: process.env.TRANSCRIBE_MODEL || "gemini-3.8-flash" };
   if (openai) return { provider: "openai", key: openai, model: process.env.TRANSCRIBE_MODEL || "whisper-1" };
-  if (gemini) return { provider: "gemini", key: gemini, model: process.env.TRANSCRIBE_MODEL || "gemini-2.5-flash" };
+  if (gemini) return { provider: "gemini", key: gemini, model: process.env.TRANSCRIBE_MODEL || "gemini-3.8-flash" };
   return null;
 }
 
@@ -101,11 +101,11 @@ export function ttsConfig(): { provider: TtsProvider; key: string; model: string
   if (forced === "openai" && openai)
     return { provider: "openai", key: openai, model: process.env.TTS_MODEL || "gpt-4o-mini-tts", voice: process.env.TTS_VOICE || "alloy" };
   if (forced === "gemini" && gemini)
-    return { provider: "gemini", key: gemini, model: process.env.TTS_MODEL || "gemini-2.5-flash-preview-tts", voice: process.env.TTS_VOICE || "Kore" };
+    return { provider: "gemini", key: gemini, model: process.env.TTS_MODEL || "gemini-3.8-flash-tts", voice: process.env.TTS_VOICE || "Kore" };
   if (openai)
     return { provider: "openai", key: openai, model: process.env.TTS_MODEL || "gpt-4o-mini-tts", voice: process.env.TTS_VOICE || "alloy" };
   if (gemini)
-    return { provider: "gemini", key: gemini, model: process.env.TTS_MODEL || "gemini-2.5-flash-preview-tts", voice: process.env.TTS_VOICE || "Kore" };
+    return { provider: "gemini", key: gemini, model: process.env.TTS_MODEL || "gemini-3.8-flash-tts", voice: process.env.TTS_VOICE || "Kore" };
   return null;
 }
 
