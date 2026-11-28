@@ -1,4 +1,4 @@
-export type Provider = "anthropic" | "gemini";
+export type Provider = "anthropic" | "gemini" | "openrouter";
 
 export interface AiConfig {
   provider: Provider;
@@ -33,13 +33,74 @@ export interface RewriteOutput {
 export function aiConfig(): AiConfig | null {
   const anthropic = process.env.ANTHROPIC_API_KEY;
   const gemini = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+  const openrouter = process.env.OPENROUTER_API_KEY;
   const forced = process.env.AI_PROVIDER as Provider | undefined;
   const provider: Provider | null =
-    forced === "gemini" && gemini ? "gemini" : forced === "anthropic" && anthropic ? "anthropic" : anthropic ? "anthropic" : gemini ? "gemini" : null;
+    forced === "openrouter" && openrouter
+      ? "openrouter"
+      : forced === "gemini" && gemini
+        ? "gemini"
+        : forced === "anthropic" && anthropic
+          ? "anthropic"
+          : anthropic
+            ? "anthropic"
+            : gemini
+              ? "gemini"
+              : openrouter
+                ? "openrouter"
+                : null;
   if (!provider) return null;
   const model =
-    process.env.AI_MODEL || (provider === "anthropic" ? "claude-sonnet-5-5" : "gemini-3.8-flash");
-  return { provider, key: provider === "anthropic" ? anthropic! : gemini!, model };
+    provider === "openrouter"
+      ? process.env.OPENROUTER_MODEL || "google/gemini-2.5-flash"
+      : process.env.AI_MODEL || (provider === "anthropic" ? "claude-sonnet-5-5" : "gemini-3.8-flash");
+  const key = provider === "anthropic" ? anthropic! : provider === "openrouter" ? openrouter! : gemini!;
+  return { provider, key, model };
+}
+
+const GEMINI_FALLBACK_MODELS = ["gemini-3.8-flash", "gemini-flash-latest", "gemini-3-flash-preview"];
+
+async function callGeminiWithFallback(key: string, primaryModel: string, body: Record<string, unknown>): Promise<string> {
+  const models = Array.from(new Set([primaryModel, ...GEMINI_FALLBACK_MODELS]));
+  let lastErr = "Erro na API do Gemini.";
+  for (const model of models) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": key, "content-type": "application/json" },
+      body: JSON.stringify(body),
+    });
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string };
+    };
+    if (res.ok) {
+      return data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+    }
+    lastErr = data.error?.message ?? `Erro ${res.status} na API do Gemini.`;
+    const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|unavailable|not found/i.test(lastErr);
+    if (!retryable) throw new Error(lastErr);
+  }
+  throw new Error(lastErr);
+}
+
+async function callOpenRouter(key: string, model: string, system: string, userContent: unknown): Promise<string> {
+  const res = await fetch("https://openrouter.ai/api/v1/chat/completions", {
+    method: "POST",
+    headers: {
+      Authorization: `Bearer ${key}`,
+      "content-type": "application/json",
+    },
+    body: JSON.stringify({
+      model,
+      messages: [
+        { role: "system", content: system },
+        { role: "user", content: userContent },
+      ],
+    }),
+  });
+  const data = (await res.json()) as { choices?: { message?: { content?: string } }[]; error?: { message?: string } };
+  if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na API do OpenRouter.`);
+  return data.choices?.[0]?.message?.content ?? "";
 }
 
 const SYSTEM = `Você é um designer instrucional e professor experiente, especialista em criar slides claros para sala de aula, em português do Brasil.
@@ -104,25 +165,22 @@ export async function rewriteSlide(cfg: AiConfig, input: RewriteInput): Promise<
     const data = (await res.json()) as { content?: { type: string; text?: string }[]; error?: { message?: string } };
     if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na API da Anthropic.`);
     raw = data.content?.find((c) => c.type === "text")?.text ?? "";
+  } else if (cfg.provider === "openrouter") {
+    const content: unknown[] = [];
+    if (input.imageBase64) {
+      content.push({ type: "image_url", image_url: { url: `data:image/jpeg;base64,${input.imageBase64}` } });
+    }
+    content.push({ type: "text", text: userPrompt(input) });
+    raw = await callOpenRouter(cfg.key, cfg.model, SYSTEM, content);
   } else {
     const parts: unknown[] = [];
     if (input.imageBase64) parts.push({ inline_data: { mime_type: "image/jpeg", data: input.imageBase64 } });
     parts.push({ text: userPrompt(input) });
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: SYSTEM }] },
-        contents: [{ role: "user", parts }],
-        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 1500 },
-      }),
+    raw = await callGeminiWithFallback(cfg.key, cfg.model, {
+      systemInstruction: { parts: [{ text: SYSTEM }] },
+      contents: [{ role: "user", parts }],
+      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 1500 },
     });
-    const data = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
-      error?: { message?: string };
-    };
-    if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na API do Gemini.`);
-    raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   }
 
   return parseOutput(raw);
@@ -177,22 +235,14 @@ Regras:
     const data = (await res.json()) as { content?: { type: string; text?: string }[]; error?: { message?: string } };
     if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na API da Anthropic.`);
     raw = data.content?.find((c) => c.type === "text")?.text ?? "";
+  } else if (cfg.provider === "openrouter") {
+    raw = await callOpenRouter(cfg.key, cfg.model, system, userText);
   } else {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
-      body: JSON.stringify({
-        systemInstruction: { parts: [{ text: system }] },
-        contents: [{ role: "user", parts: [{ text: userText }] }],
-        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 2500 },
-      }),
+    raw = await callGeminiWithFallback(cfg.key, cfg.model, {
+      systemInstruction: { parts: [{ text: system }] },
+      contents: [{ role: "user", parts: [{ text: userText }] }],
+      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 2500 },
     });
-    const data = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
-      error?: { message?: string };
-    };
-    if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na API do Gemini.`);
-    raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
   }
 
   const m = /\{[\s\S]*\}/.exec(raw);

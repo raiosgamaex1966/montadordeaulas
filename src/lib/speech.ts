@@ -40,55 +40,87 @@ export async function transcribeAudio(
   mp3: Buffer,
   language = "pt",
 ): Promise<{ text: string; segments: TranscriptSegment[]; provider: string }> {
+  const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
+
   if (cfg.provider === "openai") {
-    const form = new FormData();
-    form.append("file", new Blob([new Uint8Array(mp3)], { type: "audio/mpeg" }), "audio.mp3");
-    form.append("model", cfg.model);
-    form.append("language", language);
-    form.append("response_format", "verbose_json");
-    const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
-      method: "POST",
-      headers: { Authorization: `Bearer ${cfg.key}` },
-      body: form,
-    });
-    const data = (await res.json()) as {
-      text?: string;
-      segments?: { start: number; end: number; text: string }[];
-      error?: { message?: string };
-    };
-    if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na transcrição.`);
-    return {
-      text: data.text ?? "",
-      segments: (data.segments ?? []).map((s) => ({ start: s.start, end: s.end, text: s.text.trim() })),
-      provider: "openai-whisper",
-    };
+    try {
+      const form = new FormData();
+      form.append("file", new Blob([new Uint8Array(mp3)], { type: "audio/mpeg" }), "audio.mp3");
+      form.append("model", cfg.model);
+      form.append("language", language);
+      form.append("response_format", "verbose_json");
+      const res = await fetch("https://api.openai.com/v1/audio/transcriptions", {
+        method: "POST",
+        headers: { Authorization: `Bearer ${cfg.key}` },
+        body: form,
+      });
+      const data = (await res.json()) as {
+        text?: string;
+        segments?: { start: number; end: number; text: string }[];
+        error?: { message?: string };
+      };
+      if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na transcrição.`);
+      return {
+        text: data.text ?? "",
+        segments: (data.segments ?? []).map((s) => ({ start: s.start, end: s.end, text: s.text.trim() })),
+        provider: "openai-whisper",
+      };
+    } catch (err) {
+      if (!geminiKey) throw err;
+      // Se OpenAI falhar (ex.: sem créditos/cota), faz fallback automático para Gemini
+    }
   }
 
-  // Gemini: pede transcrição segmentada em JSON
+  // Gemini: pede transcrição segmentada em JSON com fallback automático entre modelos
+  const effectiveKey = cfg.provider === "gemini" ? cfg.key : geminiKey!;
+  const geminiModels = Array.from(
+    new Set([
+      ...(cfg.provider === "gemini" ? [cfg.model] : []),
+      "gemini-3.8-flash",
+      "gemini-3.5-transcribe",
+      "gemini-flash-latest",
+      "gemini-3-flash-preview",
+    ]),
+  );
   const prompt = `Transcreva este áudio em português. Responda SOMENTE com JSON válido, sem markdown:
 {"text":"transcrição completa","segments":[{"start":0.0,"end":3.2,"text":"frase 1"}]}
 Use start/end em segundos (números). Agrupe em frases naturais de até 12 segundos.`;
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mpeg", data: mp3.toString("base64") } }, { text: prompt }] }],
-      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8000 },
-    }),
-  });
-  const data = (await res.json()) as {
-    candidates?: { content?: { parts?: { text?: string }[] } }[];
-    error?: { message?: string };
-  };
-  if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na transcrição.`);
-  const raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+
+  let raw = "";
+  let usedModel = geminiModels[0];
+  let lastErr = "Erro na transcrição.";
+
+  for (const model of geminiModels) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": effectiveKey, "content-type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mpeg", data: mp3.toString("base64") } }, { text: prompt }] }],
+        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8000 },
+      }),
+    });
+    const data = (await res.json()) as {
+      candidates?: { content?: { parts?: { text?: string }[] } }[];
+      error?: { message?: string };
+    };
+    if (res.ok) {
+      raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+      usedModel = model;
+      break;
+    }
+    lastErr = data.error?.message ?? `Erro ${res.status} na transcrição.`;
+    const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|unavailable|not found/i.test(lastErr);
+    if (!retryable) throw new Error(lastErr);
+  }
+
+  if (!raw) throw new Error(lastErr);
   const m = /\{[\s\S]*\}/.exec(raw);
   if (!m) throw new Error("A IA não retornou a transcrição. Tente novamente ou informe as legendas manualmente.");
   const j = JSON.parse(m[0]) as { text?: string; segments?: TranscriptSegment[] };
   return {
     text: String(j.text ?? ""),
     segments: (j.segments ?? []).map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, text: String(s.text ?? "").trim() })),
-    provider: "gemini",
+    provider: `gemini (${usedModel})`,
   };
 }
 
@@ -128,20 +160,29 @@ export async function synthesizeSpeech(
   }
 
   // Gemini TTS: devolve PCM 24kHz; convertida para MP3 pelo ffmpeg depois
-  const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${cfg.model}:generateContent`, {
-    method: "POST",
-    headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
-    body: JSON.stringify({
-      contents: [{ role: "user", parts: [{ text }] }],
-      generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice } } } },
-    }),
-  });
-  const data = (await res.json()) as GeminiAudioResponse;
-  if (!res.ok) throw new Error(data.error?.message ?? `Erro ${res.status} na narração.`);
-  const allParts: GeminiAudioPart[] = data.candidates?.[0]?.content?.parts ?? [];
-  const b64: string | undefined = allParts.find((p) => !!p?.inlineData?.data)?.inlineData?.data;
-  if (!b64) throw new Error("A IA não retornou o áudio da narração.");
-  return Buffer.from(b64, "base64");
+  const ttsModels = Array.from(new Set([cfg.model, "gemini-3.8-flash-tts", "gemini-3.1-flash-tts-preview", "gemini-2.5-flash-preview-tts"]));
+  let lastErr = "Erro na narração.";
+  for (const model of ttsModels) {
+    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+      method: "POST",
+      headers: { "x-goog-api-key": cfg.key, "content-type": "application/json" },
+      body: JSON.stringify({
+        contents: [{ role: "user", parts: [{ text }] }],
+        generationConfig: { responseModalities: ["AUDIO"], speechConfig: { voiceConfig: { prebuiltVoiceConfig: { voiceName: cfg.voice } } } },
+      }),
+    });
+    const data = (await res.json()) as GeminiAudioResponse;
+    if (res.ok) {
+      const allParts: GeminiAudioPart[] = data.candidates?.[0]?.content?.parts ?? [];
+      const b64: string | undefined = allParts.find((p) => !!p?.inlineData?.data)?.inlineData?.data;
+      if (!b64) throw new Error("A IA não retornou o áudio da narração.");
+      return Buffer.from(b64, "base64");
+    }
+    lastErr = data.error?.message ?? `Erro ${res.status} na narração.`;
+    const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|unavailable|not found/i.test(lastErr);
+    if (!retryable) throw new Error(lastErr);
+  }
+  throw new Error(lastErr);
 }
 
 /** Áudio cru do Gemini TTS é PCM; converte para MP3. */
