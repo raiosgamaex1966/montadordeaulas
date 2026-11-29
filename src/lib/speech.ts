@@ -98,7 +98,7 @@ Use start/end em segundos (números). Agrupe em frases naturais de até 12 segun
         headers: { "x-goog-api-key": effectiveKey, "content-type": "application/json" },
         body: JSON.stringify({
           contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mpeg", data: mp3.toString("base64") } }, { text: prompt }] }],
-          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8000 },
+          generationConfig: { maxOutputTokens: 8000 },
         }),
         signal: AbortSignal.timeout(120_000),
       });
