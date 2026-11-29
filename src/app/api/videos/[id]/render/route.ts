@@ -7,15 +7,17 @@ import { librarySlides, videoCaptions, videoRenders, videos } from "@/db/schema"
 import { aiConfig, writeVideoScript } from "@/lib/ai";
 import { audioDuration, pcmToMp3, synthesizeSpeech, ttsConfig } from "@/lib/speech";
 import { STORAGE_DIR, resolveStorage } from "@/lib/storage";
-import { buildSlideshow, burnSubtitles, extractAudio, run, trimVideo, VIDEO_DIR, writeSrt, type SceneInput } from "@/lib/video";
+import { buildSlideshow, burnSubtitles, cleanVideoAudio, extractAudio, run, trimVideo, VIDEO_DIR, writeSrt, type SceneInput } from "@/lib/video";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
 export const maxDuration = 600;
 
 interface RenderBody {
-  kind: "subtitles" | "slideshow" | "trim";
+  kind: "subtitles" | "slideshow" | "trim" | "clean_audio";
   mode?: "same" | "modified";
+  length?: "short" | "full";
+  removeSilences?: boolean;
   level?: string;
   tone?: string;
   instructions?: string;
@@ -94,6 +96,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       const srtAbs = path.join(outDir, `subs_${render.id}.srt`);
       await writeSrt(segs, srtAbs);
       await burnSubtitles(srcAbs, srtAbs, outAbs);
+    } else if (body.kind === "clean_audio") {
+      await cleanVideoAudio(srcAbs, outAbs, !!body.removeSilences);
     } else if (body.kind === "trim") {
       const start = Math.max(0, Number(body.start) || 0);
       const end = Math.max(start + 1, Number(body.end) || video.durationSec);
@@ -127,6 +131,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
           instructions: body.instructions ?? "",
           keepSame: false,
           slideIds: body.slideIds ?? [],
+          length: body.length ?? "short",
         });
       }
 

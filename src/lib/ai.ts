@@ -198,11 +198,21 @@ export interface ScriptScene {
  */
 export async function writeVideoScript(
   cfg: AiConfig,
-  input: { transcript: string; level: string; tone: string; instructions: string; keepSame: boolean; slideIds: number[] },
+  input: { transcript: string; level: string; tone: string; instructions: string; keepSame: boolean; slideIds: number[]; length?: "short" | "full" },
 ): Promise<ScriptScene[]> {
+  const isFull = input.length === "full";
   const mode = input.keepSame
     ? "MANTER o conteúdo e a ordem: apenas corrija erros de fala, rodeios e repetições, deixando o texto pronto para ser narrado."
     : "REESCREVA o conteúdo com outras palavras, melhorando clareza e didática. Mantenha os pontos essenciais, mas não copie frases literais.";
+
+  const lengthRules = isFull
+    ? `- Divida em 10 a 24 cenas detalhadas, na ordem lógica do conteúdo.
+- Cada cena tem "title" (até 60 caracteres, para aparecer na tela) e "narration" (3 a 6 frases, o que será falado).
+- Total de narração deve ficar entre 450 e 1000 palavras, cobrindo todas as explicações, exemplos e detalhes importantes da aula sem resumir demais.`
+    : `- Divida em 4 a 12 cenas curtas, na ordem lógica do conteúdo.
+- Cada cena tem "title" (até 60 caracteres, para aparecer na tela) e "narration" (2 a 4 frases, o que será falado).
+- Total de narração deve ficar entre 60 e 200 palavras, adequado para um vídeo curto.
+- Se o vídeo de origem parecer longo demais, faça uma versão resumida e didática.`;
 
   const system = `Você é roteirista de vídeos educacionais, especialista em aulas, em português do Brasil.
 Você receberá a transcrição de um vídeo de aula e transformará em um NOVO roteiro, dividido em cenas.
@@ -211,15 +221,13 @@ Adapte ao nível "${input.level}" e ao tom "${input.tone}".
 ${input.instructions.trim() ? `Instruções extras do professor: ${input.instructions.trim()}` : ""}
 
 Regras:
-- Divida em 4 a 12 cenas curtas, na ordem lógica do conteúdo.
-- Cada cena tem "title" (até 60 caracteres, para aparecer na tela) e "narration" (2 a 4 frases, o que será falado).
-- Total de narração deve ficar entre 60 e 200 palavras, adequado para um vídeo curto.
-- Se o vídeo de origem parecer longo demais, faça uma versão resumida e didática.
+${lengthRules}
 - Responda SOMENTE com JSON válido, sem markdown, neste formato exato:
 {"scenes":[{"title":"...","narration":"..."}]}`;
 
   let raw = "";
-  const userText = `Transcrição do vídeo de origem:\n\n${input.transcript.slice(0, 12000)}`;
+  const userText = `Transcrição do vídeo de origem:\n\n${input.transcript.slice(0, isFull ? 24000 : 12000)}`;
+  const maxTokens = isFull ? 6000 : 2500;
 
   if (cfg.provider === "anthropic") {
     const res = await fetch("https://api.anthropic.com/v1/messages", {
@@ -227,7 +235,7 @@ Regras:
       headers: { "x-api-key": cfg.key, "anthropic-version": "2023-06-01", "content-type": "application/json" },
       body: JSON.stringify({
         model: cfg.model,
-        max_tokens: 2500,
+        max_tokens: maxTokens,
         system,
         messages: [{ role: "user", content: userText }],
       }),
@@ -241,7 +249,7 @@ Regras:
     raw = await callGeminiWithFallback(cfg.key, cfg.model, {
       systemInstruction: { parts: [{ text: system }] },
       contents: [{ role: "user", parts: [{ text: userText }] }],
-      generationConfig: { responseMimeType: "application/json", maxOutputTokens: 2500 },
+      generationConfig: { responseMimeType: "application/json", maxOutputTokens: maxTokens },
     });
   }
 
@@ -256,5 +264,5 @@ Regras:
     }))
     .filter((s) => s.narration.length > 0);
   if (scenes.length === 0) throw new Error("O roteiro gerado ficou vazio. Tente novamente.");
-  return scenes.slice(0, 12);
+  return scenes.slice(0, isFull ? 24 : 12);
 }

@@ -72,6 +72,8 @@ export function VideoStudio({
   const [tone, setTone] = useState("Didático e acolhedor");
   const [instructions, setInstructions] = useState("");
   const [narration, setNarration] = useState<"ai" | "original" | "none">("ai");
+  const [length, setLength] = useState<"short" | "full">("short");
+  const [removeSilences, setRemoveSilences] = useState(true);
   const [trim, setTrim] = useState({ start: 0, end: 0 });
   const [framesCount, setFramesCount] = useState(8);
 
@@ -158,7 +160,7 @@ export function VideoStudio({
     }
   }
 
-  async function doRender(kind: "subtitles" | "slideshow" | "trim", extra: Record<string, unknown> = {}) {
+  async function doRender(kind: "subtitles" | "slideshow" | "trim" | "clean_audio", extra: Record<string, unknown> = {}) {
     if (!current) return;
     const d = await call(`/api/videos/${current.id}/render`, { kind, ...extra });
     if (d) {
@@ -346,7 +348,7 @@ export function VideoStudio({
                     </p>
                   </button>
                   <button
-                    onClick={() => doRender("slideshow", { mode: "modified", narration, level, tone, instructions })}
+                    onClick={() => doRender("slideshow", { mode: "modified", narration, level, tone, instructions, length })}
                     disabled={working !== null || !cap?.text || !aiConfigured}
                     className="rounded-xl border border-emerald-400/40 bg-emerald-400/10 p-4 text-left transition hover:bg-emerald-400/20 disabled:opacity-40"
                   >
@@ -386,6 +388,13 @@ export function VideoStudio({
                     </select>
                   </label>
                   <label className="text-xs text-slate-400">
+                    Duração do vídeo novo
+                    <select value={length} onChange={(e) => setLength(e.target.value as typeof length)} className={`${input} mt-1`}>
+                      <option value="short">Resumo curto (1–2 min)</option>
+                      <option value="full">Aula detalhada (próxima do original)</option>
+                    </select>
+                  </label>
+                  <label className="text-xs text-slate-400">
                     Instruções extras
                     <input
                       value={instructions}
@@ -395,6 +404,12 @@ export function VideoStudio({
                     />
                   </label>
                 </div>
+
+                {working?.endsWith("/render") && (
+                  <p className="mt-3 rounded-lg border border-emerald-400/30 bg-emerald-400/10 p-2.5 text-xs text-emerald-200">
+                    ⏳ Gerando vídeo... isso pode levar de 1 a 3 minutos. Aguarde sem fechar esta aba.
+                  </p>
+                )}
 
                 {!aiConfigured && (
                   <p className="mt-3 rounded-lg border border-amber-400/30 bg-amber-400/5 p-2 text-xs text-amber-200">
@@ -448,6 +463,30 @@ export function VideoStudio({
                   </button>
                 </div>
                 <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
+                  <h3 className="font-semibold text-white">🧹 Limpar áudio do vídeo original</h3>
+                  <p className="mt-1 text-xs text-slate-400">
+                    Mantém você e o vídeo original, remove chiados/ruídos de fundo, normaliza o volume da voz e pode cortar pausas longas.
+                  </p>
+                  <div className="mt-3 flex flex-wrap items-center gap-4">
+                    <label className="flex cursor-pointer items-center gap-2 text-xs text-slate-300">
+                      <input
+                        type="checkbox"
+                        checked={removeSilences}
+                        onChange={(e) => setRemoveSilences(e.target.checked)}
+                        className="accent-emerald-400"
+                      />
+                      Cortar pausas/silêncios longos (&gt; 1s)
+                    </label>
+                    <button
+                      className={btn}
+                      disabled={working !== null || !current.hasAudio}
+                      onClick={() => doRender("clean_audio", { removeSilences })}
+                    >
+                      🧹 Gerar vídeo com áudio limpo
+                    </button>
+                  </div>
+                </div>
+                <div className="rounded-xl border border-white/10 bg-white/[0.03] p-5 md:col-span-2">
                   <h3 className="font-semibold text-white">Aproveitar imagens do vídeo como slides</h3>
                   <p className="mt-1 text-xs text-slate-400">
                     Extrai frames e os coloca na biblioteca de slides, para usar no editor de aulas.
@@ -490,7 +529,14 @@ export function VideoStudio({
                       <div key={r.id} className="rounded-lg border border-white/10 bg-black/20 p-3">
                         <div className="flex flex-wrap items-center justify-between gap-2">
                           <p className="text-sm text-white">
-                            {r.kind === "subtitles" ? "🎬 Com legendas" : r.kind === "trim" ? "✂️ Cortado" : "🎞️ Vídeo novo"} ·{" "}
+                            {r.kind === "subtitles"
+                              ? "🎬 Com legendas"
+                              : r.kind === "trim"
+                                ? "✂️ Cortado"
+                                : r.kind === "clean_audio"
+                                  ? "🧹 Áudio limpo"
+                                  : "🎞️ Vídeo novo"}{" "}
+                            ·{" "}
                             {r.status === "done" ? (
                               <span className="text-emerald-300">pronto</span>
                             ) : r.status === "error" ? (

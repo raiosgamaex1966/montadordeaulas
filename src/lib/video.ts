@@ -102,6 +102,105 @@ export async function trimVideo(videoFile: string, outAbs: string, start: number
   );
 }
 
+/** Detecta trechos de fala (removendo pausas > minSilenceSec) usando silencedetect do FFmpeg. */
+async function detectSpeechSegments(videoFile: string, duration: number, minSilenceSec = 1.0): Promise<{ start: number; end: number }[]> {
+  const stderr = await new Promise<string>((resolve) => {
+    execFile(
+      FFMPEG,
+      ["-hide_banner", "-i", videoFile, "-af", `silencedetect=noise=-32dB:d=${minSilenceSec}`, "-f", "null", "-"],
+      { timeout: 180_000, maxBuffer: 1 << 24 },
+      (_err, _out, errStr) => resolve(errStr?.toString() ?? ""),
+    );
+  });
+
+  const silences: { start: number; end: number }[] = [];
+  let curStart: number | null = null;
+  for (const line of stderr.split(/\r?\n/)) {
+    const ms = /silence_start:\s*([\d.]+)/.exec(line);
+    if (ms) curStart = Number(ms[1]);
+    const me = /silence_end:\s*([\d.]+)/.exec(line);
+    if (me && curStart !== null) {
+      silences.push({ start: curStart, end: Number(me[1]) });
+      curStart = null;
+    }
+  }
+  if (curStart !== null) silences.push({ start: curStart, end: duration });
+  if (silences.length === 0) return [];
+
+  const pad = 0.15;
+  const speech: { start: number; end: number }[] = [];
+  let pos = 0;
+  for (const s of silences) {
+    const end = Math.min(duration, s.start + pad);
+    if (end - pos >= 0.4) {
+      const start = Math.max(0, pos - (speech.length > 0 ? pad : 0));
+      if (speech.length > 0 && start - speech[speech.length - 1].end < 0.3) {
+        speech[speech.length - 1].end = end;
+      } else {
+        speech.push({ start, end });
+      }
+    }
+    pos = s.end;
+  }
+  if (duration - pos >= 0.4) {
+    const start = Math.max(0, pos - pad);
+    if (speech.length > 0 && start - speech[speech.length - 1].end < 0.3) {
+      speech[speech.length - 1].end = duration;
+    } else {
+      speech.push({ start, end: duration });
+    }
+  }
+  return speech;
+}
+
+/**
+ * Limpa ruídos/chiados do áudio mantendo a imagem original do vídeo,
+ * e opcionalmente corta pausas longas mantendo vídeo e áudio sincronizados.
+ */
+export async function cleanVideoAudio(videoFile: string, outAbs: string, removeSilences = false) {
+  const { duration, hasAudio } = await probe(videoFile);
+  if (!hasAudio) throw new Error("Este vídeo não possui faixa de áudio para limpar.");
+
+  const cleanFilter = "highpass=f=80,lowpass=f=12000,afftdn=nf=-25,loudnorm=I=-16:TP=-1.5:LRA=11";
+  const segments = removeSilences ? await detectSpeechSegments(videoFile, duration, 1.0) : [];
+
+  if (segments.length > 0 && segments.length <= 45) {
+    const filterParts: string[] = [];
+    const concatInputs: string[] = [];
+    segments.forEach((seg, i) => {
+      filterParts.push(`[0:v]trim=start=${seg.start.toFixed(2)}:end=${seg.end.toFixed(2)},setpts=PTS-STARTPTS[v${i}]`);
+      filterParts.push(`[0:a]atrim=start=${seg.start.toFixed(2)}:end=${seg.end.toFixed(2)},asetpts=PTS-STARTPTS,${cleanFilter}[a${i}]`);
+      concatInputs.push(`[v${i}][a${i}]`);
+    });
+    filterParts.push(`${concatInputs.join("")}concat=n=${segments.length}:v=1:a=1[outv][outa]`);
+
+    await run(
+      [
+        "-i", videoFile,
+        "-filter_complex", filterParts.join(";"),
+        "-map", "[outv]", "-map", "[outa]",
+        "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p",
+        "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+        outAbs,
+      ],
+      900_000,
+    );
+    return;
+  }
+
+  // Sem corte de pausas: mantém o stream de vídeo original intacto (-c:v copy) e limpa só o áudio
+  await run(
+    [
+      "-i", videoFile,
+      "-c:v", "copy",
+      "-af", cleanFilter,
+      "-c:a", "aac", "-b:a", "192k", "-movflags", "+faststart",
+      outAbs,
+    ],
+    900_000,
+  );
+}
+
 export interface SceneInput {
   /** caminho absoluto da imagem do slide */
   image: string | null;
