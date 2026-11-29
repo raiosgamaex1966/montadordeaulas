@@ -39,6 +39,7 @@ export async function transcribeAudio(
   cfg: { provider: TranscribeProvider; key: string; model: string },
   mp3: Buffer,
   language = "pt",
+  durationSec = 0,
 ): Promise<{ text: string; segments: TranscriptSegment[]; provider: string }> {
   const geminiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
 
@@ -121,13 +122,36 @@ Use start/end em segundos (números). Agrupe em frases naturais de até 12 segun
     }
   }
 
-  if (!raw) throw new Error(lastErr);
+  if (!raw.trim()) throw new Error(lastErr);
   const m = /\{[\s\S]*\}/.exec(raw);
-  if (!m) throw new Error("A IA não retornou a transcrição. Tente novamente ou informe as legendas manualmente.");
-  const j = JSON.parse(m[0]) as { text?: string; segments?: TranscriptSegment[] };
+  if (m) {
+    try {
+      const j = JSON.parse(m[0]) as { text?: string; segments?: TranscriptSegment[] };
+      if (j.text || (j.segments && j.segments.length > 0)) {
+        return {
+          text: String(j.text ?? ""),
+          segments: (j.segments ?? []).map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, text: String(s.text ?? "").trim() })),
+          provider: `gemini (${usedModel})`,
+        };
+      }
+    } catch {
+      // cai para texto puro abaixo
+    }
+  }
+
+  // Fallback caso o modelo (ex.: gemini-3.5-transcribe) retorne texto puro sem JSON
+  const cleanText = raw.replace(/^```[\s\S]*?\n/, "").replace(/```$/, "").trim();
+  if (!cleanText) throw new Error("A IA não retornou a transcrição. Tente novamente ou informe as legendas manualmente.");
+  const parts = cleanText.split(/\n+|(?<=[.!?])\s+/).map((p) => p.trim()).filter(Boolean);
+  const totalDur = Math.max(1, durationSec || parts.length * 4);
+  const per = totalDur / Math.max(1, parts.length);
   return {
-    text: String(j.text ?? ""),
-    segments: (j.segments ?? []).map((s) => ({ start: Number(s.start) || 0, end: Number(s.end) || 0, text: String(s.text ?? "").trim() })),
+    text: cleanText,
+    segments: parts.map((p, i) => ({
+      start: Number((i * per).toFixed(2)),
+      end: Number(((i + 1) * per).toFixed(2)),
+      text: p,
+    })),
     provider: `gemini (${usedModel})`,
   };
 }

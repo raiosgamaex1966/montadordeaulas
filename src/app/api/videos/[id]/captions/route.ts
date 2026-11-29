@@ -45,7 +45,7 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
       return Response.json({ error: "Este vídeo não tem áudio audível." }, { status: 400 });
     }
 
-    const result = await transcribeAudio(cfg, mp3, "pt");
+    const result = await transcribeAudio(cfg, mp3, "pt", video.durationSec);
     await db.delete(videoCaptions).where(eq(videoCaptions.videoId, id));
     await db.insert(videoCaptions).values({
       videoId: id,
