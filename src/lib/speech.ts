@@ -24,10 +24,13 @@ export function transcribeConfig(): { provider: TranscribeProvider; key: string;
   const gemini = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const openai = process.env.OPENAI_API_KEY;
   const forced = process.env.TRANSCRIBE_PROVIDER;
-  if (forced === "openai" && openai) return { provider: "openai", key: openai, model: process.env.TRANSCRIBE_MODEL || "whisper-1" };
-  if (forced === "gemini" && gemini) return { provider: "gemini", key: gemini, model: process.env.TRANSCRIBE_MODEL || "gemini-3.8-flash" };
-  if (openai) return { provider: "openai", key: openai, model: process.env.TRANSCRIBE_MODEL || "whisper-1" };
-  if (gemini) return { provider: "gemini", key: gemini, model: process.env.TRANSCRIBE_MODEL || "gemini-3.8-flash" };
+  const envModel = process.env.TRANSCRIBE_MODEL;
+  const openaiModel = envModel && !envModel.startsWith("gemini") ? envModel : "whisper-1";
+  const geminiModel = envModel && envModel.startsWith("gemini") ? envModel : "gemini-3.8-flash";
+  if (forced === "openai" && openai) return { provider: "openai", key: openai, model: openaiModel };
+  if (forced === "gemini" && gemini) return { provider: "gemini", key: gemini, model: geminiModel };
+  if (openai) return { provider: "openai", key: openai, model: openaiModel };
+  if (gemini) return { provider: "gemini", key: gemini, model: geminiModel };
   return null;
 }
 
@@ -162,14 +165,17 @@ export function ttsConfig(): { provider: TtsProvider; key: string; model: string
   const openai = process.env.OPENAI_API_KEY;
   const gemini = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   const forced = process.env.TTS_PROVIDER;
+  const envModel = process.env.TTS_MODEL;
+  const openaiModel = envModel && !envModel.startsWith("gemini") ? envModel : "gpt-4o-mini-tts";
+  const geminiModel = envModel && envModel.startsWith("gemini") ? envModel : "gemini-3.8-flash-tts";
   if (forced === "openai" && openai)
-    return { provider: "openai", key: openai, model: process.env.TTS_MODEL || "gpt-4o-mini-tts", voice: process.env.TTS_VOICE || "alloy" };
+    return { provider: "openai", key: openai, model: openaiModel, voice: process.env.TTS_VOICE || "alloy" };
   if (forced === "gemini" && gemini)
-    return { provider: "gemini", key: gemini, model: process.env.TTS_MODEL || "gemini-3.8-flash-tts", voice: process.env.TTS_VOICE || "Kore" };
+    return { provider: "gemini", key: gemini, model: geminiModel, voice: process.env.TTS_VOICE || "Kore" };
   if (openai)
-    return { provider: "openai", key: openai, model: process.env.TTS_MODEL || "gpt-4o-mini-tts", voice: process.env.TTS_VOICE || "alloy" };
+    return { provider: "openai", key: openai, model: openaiModel, voice: process.env.TTS_VOICE || "alloy" };
   if (gemini)
-    return { provider: "gemini", key: gemini, model: process.env.TTS_MODEL || "gemini-3.8-flash-tts", voice: process.env.TTS_VOICE || "Kore" };
+    return { provider: "gemini", key: gemini, model: geminiModel, voice: process.env.TTS_VOICE || "Kore" };
   return null;
 }
 

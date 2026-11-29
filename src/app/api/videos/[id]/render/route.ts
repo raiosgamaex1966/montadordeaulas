@@ -164,7 +164,8 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
             else await writeFile(mp3Abs, audio);
             const dur = await audioDuration(mp3Abs);
             sceneInputs.push({ image: imgAbs, text: s.narration, audio: mp3Abs, durationSec: Math.max(2.5, dur + 0.6) });
-          } catch {
+          } catch (ttsErr) {
+            console.error(`[TTS] Cena ${i} falhou:`, ttsErr);
             sceneInputs.push({ image: imgAbs, text: s.narration });
           }
         } else {
