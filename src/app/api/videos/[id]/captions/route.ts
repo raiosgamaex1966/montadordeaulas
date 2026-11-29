@@ -5,7 +5,7 @@ import { db } from "@/db";
 import { videoCaptions, videos } from "@/db/schema";
 import { transcribeAudio, transcribeConfig, type TranscriptSegment } from "@/lib/speech";
 import { resolveStorage } from "@/lib/storage";
-import { extractAudio, VIDEO_DIR } from "@/lib/video";
+import { extractSpeechAudio, VIDEO_DIR } from "@/lib/video";
 
 export const dynamic = "force-dynamic";
 export const runtime = "nodejs";
@@ -34,9 +34,9 @@ export async function POST(req: Request, { params }: { params: Promise<{ id: str
 
   try {
     const dir = VIDEO_DIR(id);
-    const mp3Abs = path.join(dir, "audio.mp3");
+    const mp3Abs = path.join(dir, "speech.mp3");
     try {
-      await extractAudio(full, mp3Abs);
+      await extractSpeechAudio(full, mp3Abs);
     } catch {
       return Response.json({ error: "Este vídeo não tem faixa de áudio para transcrever." }, { status: 400 });
     }

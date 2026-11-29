@@ -73,6 +73,11 @@ export async function extractAudio(videoFile: string, outAbs: string) {
   await run(["-i", videoFile, "-vn", "-c:a", "libmp3lame", "-q:a", "4", outAbs], 600_000);
 }
 
+/** Extrai o áudio otimizado para transcrição (mono 16kHz 32kbps, bem menor e mais rápido). */
+export async function extractSpeechAudio(videoFile: string, outAbs: string) {
+  await run(["-i", videoFile, "-vn", "-ac", "1", "-ar", "16000", "-c:a", "libmp3lame", "-b:a", "32k", outAbs], 600_000);
+}
+
 /** Queima legendas (SRT) no vídeo original. */
 export async function burnSubtitles(videoFile: string, srtAbs: string, outAbs: string) {
   const esc = srtAbs.replace(/\\/g, "/").replace(/:/g, "\\:").replace(/'/g, "\\'");

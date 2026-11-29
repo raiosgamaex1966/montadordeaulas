@@ -53,6 +53,7 @@ export async function transcribeAudio(
         method: "POST",
         headers: { Authorization: `Bearer ${cfg.key}` },
         body: form,
+        signal: AbortSignal.timeout(120_000),
       });
       const data = (await res.json()) as {
         text?: string;
@@ -91,26 +92,33 @@ Use start/end em segundos (números). Agrupe em frases naturais de até 12 segun
   let lastErr = "Erro na transcrição.";
 
   for (const model of geminiModels) {
-    const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
-      method: "POST",
-      headers: { "x-goog-api-key": effectiveKey, "content-type": "application/json" },
-      body: JSON.stringify({
-        contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mpeg", data: mp3.toString("base64") } }, { text: prompt }] }],
-        generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8000 },
-      }),
-    });
-    const data = (await res.json()) as {
-      candidates?: { content?: { parts?: { text?: string }[] } }[];
-      error?: { message?: string };
-    };
-    if (res.ok) {
-      raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
-      usedModel = model;
-      break;
+    try {
+      const res = await fetch(`https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`, {
+        method: "POST",
+        headers: { "x-goog-api-key": effectiveKey, "content-type": "application/json" },
+        body: JSON.stringify({
+          contents: [{ role: "user", parts: [{ inline_data: { mime_type: "audio/mpeg", data: mp3.toString("base64") } }, { text: prompt }] }],
+          generationConfig: { responseMimeType: "application/json", maxOutputTokens: 8000 },
+        }),
+        signal: AbortSignal.timeout(120_000),
+      });
+      const data = (await res.json()) as {
+        candidates?: { content?: { parts?: { text?: string }[] } }[];
+        error?: { message?: string };
+      };
+      if (res.ok) {
+        raw = data.candidates?.[0]?.content?.parts?.map((p) => p.text ?? "").join("") ?? "";
+        usedModel = model;
+        break;
+      }
+      lastErr = data.error?.message ?? `Erro ${res.status} na transcrição.`;
+      const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|unavailable|not found/i.test(lastErr);
+      if (!retryable) throw new Error(lastErr);
+    } catch (err) {
+      lastErr = err instanceof Error ? err.message : "Falha na conexão com a IA.";
+      const isNetworkOrAbort = /fetch failed|aborted|timeout|network/i.test(lastErr);
+      if (!isNetworkOrAbort) throw err;
     }
-    lastErr = data.error?.message ?? `Erro ${res.status} na transcrição.`;
-    const retryable = res.status === 503 || res.status === 429 || res.status === 404 || /high demand|unavailable|not found/i.test(lastErr);
-    if (!retryable) throw new Error(lastErr);
   }
 
   if (!raw) throw new Error(lastErr);
